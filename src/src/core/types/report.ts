@@ -1,4 +1,4 @@
-import { SkillType } from './context';
+import type { SkillType } from './context';
 
 /**
  * 乘区内部的一笔账目明细
@@ -41,4 +41,14 @@ export interface DamageReport {
 
   // 各个乘区的独立解剖报告，前端可以直接拿这个数组循环渲染出 Debug 瀑布流
   zones: ZoneDetail[];
+
+  // ✨ 重新校准的统计与物理混合边界数据集
+  stats3Sigma: {
+    absoluteMin: number;   // 物理保底伤害（全不暴击、不追击）
+    absoluteMax: number;   // 物理极限爆点（全暴击、全追击）
+    min3Sigma: number;     // 99.7% 可信高频区间下限（带物理截断）
+    max3Sigma: number;     // 99.7% 可信高频区间上限（带物理截断）
+    range: number;         // 99.7% 区间的极差大小
+    waveRate: number;      // 统一后的相对波动指标：伤害波动率 (%)
+    };
 }

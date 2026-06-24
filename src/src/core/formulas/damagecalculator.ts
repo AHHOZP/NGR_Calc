@@ -1,6 +1,5 @@
-import { CalcContext, SkillType, StatSource } from '../types/context';
-import { DamageReport, ZoneDetail, ZoneRecord } from '../types/report';
-
+import type { CalcContext, SkillType, StatSource } from '../types/context';
+import type { DamageReport, ZoneDetail, ZoneRecord } from '../types/report';
 /**
  * 敌方目标防御配置接口（由于目前未知，设计为可配置传入，或由系统提供默认整合成的数值）
  */
@@ -96,7 +95,7 @@ export function calculateDamage(context: CalcContext, enemy: EnemyConfig = DEFAU
   zones.push({
     zoneName: '一般增伤乘区',
     finalMultiplier: generalMultiplier,
-    formulaStr: '1 + 破势强度 + 英勇强度 + ...',
+    formulaStr: '1 + 各项增伤之和',
     records: generalRecords.length ? generalRecords : [{ source: '无常规增伤加成', value: '1.0' }]
   });
 
@@ -186,11 +185,10 @@ export function calculateDamage(context: CalcContext, enemy: EnemyConfig = DEFAU
     // 假设追击触发时带来额外一击（总伤害变为2倍），若有具体倍率后续可改
     const m_pursuit = 2.0; 
 
-    E_X_cond = p_pursuit * m_pursuit + (1 - p_pursuit) * 1;
-    const E_X_cond_sq = p_pursuit * (m_pursuit ** 2) + (1 - p_pursuit) * 1;
-    Var_X_cond = E_X_cond_sq - (E_X_cond ** 2);
+    E_X_cond = 1 + p_pursuit;
+    Var_X_cond = p_pursuit * (1 - p_pursuit);
 
-    condFormula = '1 + 追击率 * (追击倍率 - 1) [流技强度不生效]';
+    condFormula = '1 + 追击率';
     condRecords.push({ source: '技能标签类型', value: '普通攻击 (NORMAL)' });
     condRecords.push({ source: '有效追击率', value: `${(p_pursuit * 100).toFixed(1)}%` });
   } else if (context.skillType === 'SKILL' || context.skillType === 'CO_SKILL') {
@@ -231,22 +229,26 @@ export function calculateDamage(context: CalcContext, enemy: EnemyConfig = DEFAU
   const totalVariance = E_Y_sq - (finalExpectedDamage ** 2);
   const standardDeviation = Math.sqrt(totalVariance); // 标准差 sigma
 
-  // 3-Sigma 区间
-  const min3Sigma = Math.max(0, finalExpectedDamage - 3 * standardDeviation);
-  const max3Sigma = finalExpectedDamage + 3 * standardDeviation;
+  // 📌 核心校准：精准计算单次伤害可能发生的真实物理绝对边界
+  let condMinFactor = 1;
+  let condMaxFactor = 1;
+  if (context.skillType === 'NORMAL') {
+    condMinFactor = 1; // 绝对不追击
+    condMaxFactor = 2; // 绝对追击 (1 + 1倍额外伤害)
+  } else if (context.skillType === 'SKILL' || context.skillType === 'CO_SKILL') {
+    condMinFactor = 1 + context.flowSkillIntensity;
+    condMaxFactor = 1 + context.flowSkillIntensity;
+  }
 
-  // 将统计数据作为一个特殊的“虚拟Debug显示区”塞入zones，方便前端直观渲染
-  zones.push({
-    zoneName: '伤害波动与置信区间 (Debug统计)',
-    finalMultiplier: 1,
-    formulaStr: '3-Sigma 置信区间 = [期望 - 3σ, 期望 + 3σ]',
-    records: [
-      { source: '伤害方差 (Variance)', value: totalVariance.toFixed(0) },
-      { source: '标准差 (Standard Deviation σ)', value: standardDeviation.toFixed(1) },
-      { source: '最低波动下限 (不触发暴击/追击)', value: min3Sigma.toFixed(0) },
-      { source: '最高波动上限 (全触发爆点)', value: max3Sigma.toFixed(0) }
-    ]
-  });
+  const absoluteMin = deterministicBaseDamage * 1 * condMinFactor; // 1代表不暴击保底
+  const absoluteMax = deterministicBaseDamage * context.critDamage * condMaxFactor; // 极限极限爆点
+
+  // 📌 核心校准：99.7% 区间严禁穿透物理保底和极限
+  const min3Sigma = Math.max(absoluteMin, finalExpectedDamage - 3 * standardDeviation);
+  const max3Sigma = Math.min(absoluteMax, finalExpectedDamage + 3 * standardDeviation);
+
+  // 📌 核心指标统一：伤害波动率（变异系数 CV = 标准差 / 期望）
+const waveRate = finalExpectedDamage > 0 ? (standardDeviation / finalExpectedDamage) * 100 : 0;
 
   return {
     skillType: context.skillType,
@@ -257,6 +259,17 @@ export function calculateDamage(context: CalcContext, enemy: EnemyConfig = DEFAU
       totalATK: Number(totalATK.toFixed(0))
     },
     conversionLogs,
-    zones
+    zones,
+    // ✨ 将所有高阶统计数据整合输出至专用对象字段中
+    stats3Sigma: {
+      variance: Number(totalVariance.toFixed(0)),
+      standardDeviation: Number(standardDeviation.toFixed(1)),
+      min3Sigma: Number(min3Sigma.toFixed(0)),
+      max3Sigma: Number(max3Sigma.toFixed(0)),
+      range: Number((max3Sigma - min3Sigma).toFixed(0)),
+      absoluteMin: Number(absoluteMin.toFixed(0)),
+      absoluteMax: Number(absoluteMax.toFixed(0)),
+      waveRate: Number(waveRate.toFixed(1))
+    }
   };
 }
